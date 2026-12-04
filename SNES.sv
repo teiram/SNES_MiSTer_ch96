@@ -20,17 +20,41 @@
 
 module emu
 (
+`ifdef MISTER_CHAMELEON96
+	`include "template/sys/emu_ports.vh"
+`else
 	`include "sys/emu_ports.vh"
+`endif
 );
 
 assign ADC_BUS  = 'Z;
+
+`ifdef MISTER_CHAMELEON96
+wire psram_ready;      // clk_sys: both PSRAMs calibrated
+wire psram_cal_fail;   // calibration fell back to the default capture point
+wire ioctl_wait;
+// SA-1 and SuperFX read the ROM every 2 MCLK, faster than a PSRAM read: they are left
+// out (main USE_SA1 = USE_GSU = 0). Such a cartridge holds the core in reset with an
+// OSD message instead of running on the plain LoROM/HiROM map.
+wire cart_unsup;
+reg  unsup_info = 0;
+`endif
 
 assign AUDIO_S   = 1;
 assign AUDIO_MIX = status[20:19];
 
 assign LED_USER  = cart_download | ssbin_download | spc_download | (status[23] & bk_pending);
+`ifdef MISTER_CHAMELEON96
+reg [24:0] led_cnt = 0;
+always @(posedge clk_sys) led_cnt <= led_cnt + 1'd1;
+// SA-1 / SuperFX cartridge (not built, see main below): the disk LED blinks fast
+assign LED_DISK  = {cart_unsup, cart_unsup & led_cnt[22]};
+// PSRAM calibration failed after all retries: the power LED blinks (~1 Hz)
+assign LED_POWER = {psram_cal_fail, psram_cal_fail & led_cnt[24]};
+`else
 assign LED_DISK  = 0;
 assign LED_POWER = 0;
+`endif
 assign BUTTONS   = osd_btn;
 assign VGA_SCALER= 0;
 assign VGA_DISABLE = 0;
@@ -68,6 +92,32 @@ wire clock_locked;
 wire clk_mem;
 wire clk_sys;
 
+`ifdef MISTER_CHAMELEON96
+// Chameleon96: one PLL (VCO 1288.6 MHz) for the core, the PSRAMs and the DDR3 port.
+// clk_ram = 6 x clk_sys, phase aligned (the PSRAM bridge samples clk_sys signals on a
+// fixed clk_ram edge); clk_cap = clk_ram phase-stepped by the PSRAM calibration (C2).
+// No PAL master clock: the PLL reconfiguration (pll_cfg) is left out, PAL runs at the
+// NTSC 21.477 MHz (0.9 % fast).
+wire clk_ram, clk_cap;
+wire pll_phase_en, pll_updn, pll_phase_done;
+wire [4:0] pll_cntsel;
+pll_ch96 pll
+(
+	.refclk(CLK_50M),
+	.rst(0),
+	.outclk_0(clk_sys),      // 21.477270 MHz
+	.outclk_1(clk_ram),      // 128.863620 MHz, PSRAM SCLK
+	.outclk_2(clk_cap),      // 128.863620 MHz, PSRAM read capture (DPS)
+	.outclk_3(clk_mem),      // 85.909080 MHz, DDR3 (ddram)
+	.outclk_4(CLK_VIDEO),    // 42.954540 MHz
+	.locked(clock_locked),
+	.phase_en(pll_phase_en),
+	.scanclk(CLK_50M),
+	.updn(pll_updn),
+	.cntsel(pll_cntsel),
+	.phase_done(pll_phase_done)
+);
+`else
 pll pll
 (
 	.refclk(CLK_50M),
@@ -132,8 +182,13 @@ always @(posedge CLK_50M) begin
 		endcase
 	end
 end
+`endif
 
+`ifdef MISTER_CHAMELEON96
+wire reset = RESET | buttons[1] | status[0] | cart_download | spc_download | bk_loading | clearing_ram | msu_data_download | ~psram_ready | cart_unsup;
+`else
 wire reset = RESET | buttons[1] | status[0] | cart_download | spc_download | bk_loading | clearing_ram | msu_data_download;
+`endif
 
 ////////////////////////////  HPS I/O  //////////////////////////////////
 
@@ -222,13 +277,22 @@ parameter CONF_STR = {
 	"Save to state 3,",
 	"Restore state 3,",
 	"Save to state 4,",
+`ifdef MISTER_CHAMELEON96
+	"Restore state 4,",
+	"SA-1/SuperFX: not supported;",
+`else
 	"Restore state 4;",
+`endif
 	"V,v",`BUILD_DATE
 };
 
 wire  [1:0] buttons;
 wire [63:0] status;
+`ifdef MISTER_CHAMELEON96
+wire [15:0] status_menumask = {ss_allow ,en216p, !GUN_MODE, 1'b1, ~gg_available, ~GSU_ACTIVE, ~bk_ena};
+`else
 wire [15:0] status_menumask = {ss_allow ,en216p, !GUN_MODE, ~turbo_allow, ~gg_available, ~GSU_ACTIVE, ~bk_ena};
+`endif
 wire        forced_scandoubler;
 reg  [31:0] sd_lba;
 reg         sd_rd = 0;
@@ -285,14 +349,22 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1)) hps_io
 	.status_in(cart_download ? {status[63:53], ss_slot, status[50:5],1'b0,status[3:0]} : {status[63:53], ss_slot, status[50:32],1'b0,status[30:0]}),
 	.status_set(cart_download | status0_fall | ss_status),
 
+`ifdef MISTER_CHAMELEON96
+	.info_req(ss_info_req | unsup_info),
+	.info(unsup_info ? 8'd14 : ss_info),
+`else
 	.info_req(ss_info_req),
 	.info(ss_info),
+`endif
 
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
+`ifdef MISTER_CHAMELEON96
+	.ioctl_wait(ioctl_wait),
+`endif
 
 	.sd_lba('{sd_lba}),
 	.sd_rd(sd_rd),
@@ -356,6 +428,9 @@ end
 
 reg        PAL;
 reg  [7:0] rom_type;
+`ifdef MISTER_CHAMELEON96
+assign cart_unsup = (rom_type[7:4] == 4'h6) | (rom_type[7:4] == 4'h7);
+`endif
 reg [23:0] rom_mask, ram_mask;
 reg  [3:0] ram_size;
 always @(posedge clk_sys) begin
@@ -452,7 +527,11 @@ wire [ 7:0] ss_ddr_be;
 reg [15:0] main_audio_l;
 reg [15:0] main_audio_r;
 
-main main
+main
+`ifdef MISTER_CHAMELEON96
+#(.USE_SA1(1'b0), .USE_GSU(1'b0), .EARLY_ROM(1'b1))
+`endif
+main
 (
 	.RESET_N(RESET_N),
 
@@ -553,7 +632,11 @@ main main
 	.IO_DAT(ioctl_dout),
 	.IO_WR(spc_download & ioctl_wr),
 	
+`ifdef MISTER_CHAMELEON96
+	.TURBO(1'b0),
+`else
 	.TURBO(status[4] & turbo_allow),
+`endif
 	.TURBO_ALLOW(turbo_allow),
 	
 	.DSP_FREQ(status[30]),
@@ -663,12 +746,26 @@ end
 reg [17:0] mem_fill_addr;
 reg clearing_ram = 0;
 reg mem_fill_wait;
+reg [1:0] mem_fill_ph = 0;
 always @(posedge clk_sys) begin
 	if(old_downloading & ~cart_download)
 		clearing_ram <= 1'b1;
 
 	if (&mem_fill_addr & mem_fill_wait) clearing_ram <= 0;
 
+`ifdef MISTER_CHAMELEON96
+	// one write every 4 MCLK: a PSRAM write takes ~16 clk_ram (2.7 MCLK)
+	if (clearing_ram) begin
+		mem_fill_ph <= mem_fill_ph + 1'd1;
+		mem_fill_wait <= (mem_fill_ph != 2'd3);
+		if (mem_fill_ph == 2'd3)
+			mem_fill_addr <= mem_fill_addr + 1'b1;
+	end else begin
+		mem_fill_addr <= 0;
+		mem_fill_wait <= 0;
+		mem_fill_ph <= 0;
+	end
+`else
 	if (clearing_ram) begin
 		mem_fill_wait <= ~mem_fill_wait;
 		if (mem_fill_wait) 
@@ -677,6 +774,7 @@ always @(posedge clk_sys) begin
 		mem_fill_addr <= 0;
 		mem_fill_wait <= 0;
 	end
+`endif
 end
 wire mem_fill_we = clearing_ram & ~mem_fill_wait;
 
@@ -726,6 +824,81 @@ wire[23:0] addr_download = ssbin_download ? ssbin_addr_download : cart_addr_down
 
 wire       sdram_download = cart_download | ssbin_download;
 
+`ifdef MISTER_CHAMELEON96
+// Chameleon96: no SDRAM. Cartridge ROM on PSRAM chip 1, WRAM on chip 2
+// (rtl/ch96/snes_psram.sv). The bridge starts a read as soon as it sees a new
+// address (ROM: the early strobe of the map, main EARLY_ROM; WRAM: WRAM_CE_N),
+// so the byte is there when the CPU samples it, as with the SDRAM.
+// The 16-bit download words are posted; ioctl_wait holds the HPS while a write
+// is queued or the PSRAMs are not calibrated yet.
+// ROM_ADDR[23] and the savestate handler's $FF:xxxx alias into the 8 MiB chip
+// (handler at 0x7F0000, calibration scratch at 0x7EFF00): ROMs up to 7.9 MB.
+reg  [1:0] rom_we_d = 2'b11;
+always @(posedge clk_sys) rom_we_d <= {rom_we_d[0], ROM_WE_N};
+
+wire        psram_busy0, psram_busy1;
+wire        psram_cal_done, psram_wf_ovf;
+wire [63:0] psram_cal_status;
+wire [15:0] psram_dout0;
+wire  [7:0] psram_dout1;
+
+snes_psram #(.CAL_BASE(23'h7EFF00)) psram
+(
+	.init(~clock_locked),
+	.clk(clk_ram),
+	.clk_core(clk_sys),
+	.clk_cap(clk_cap),
+	.scanclk(CLK_50M),
+
+	.pll_phase_en(pll_phase_en),
+	.pll_updn(pll_updn),
+	.pll_cntsel(pll_cntsel),
+	.pll_phase_done(pll_phase_done),
+
+	.cal_done(psram_cal_done),
+	.cal_fail(psram_cal_fail),
+	.cal_status(psram_cal_status),
+	.cal_ready(psram_ready),
+
+	.PSRAM_SCLK(PSRAM_SCLK),
+	.PSRAM_CE_N(PSRAM_CE_N),
+	.PSRAM_SIO_OUT(PSRAM_SIO_OUT),
+	.PSRAM_SIO_OE(PSRAM_SIO_OE),
+	.PSRAM_SIO_IN(PSRAM_SIO_IN),
+	.PSRAM2_SCLK(PSRAM2_SCLK),
+	.PSRAM2_CE_N(PSRAM2_CE_N),
+	.PSRAM2_SIO_OUT(PSRAM2_SIO_OUT),
+	.PSRAM2_SIO_OE(PSRAM2_SIO_OE),
+	.PSRAM2_SIO_IN(PSRAM2_SIO_IN),
+
+	.addr0(sdram_download ? addr_download : ROM_ADDR),
+	.din0(sdram_download ? ioctl_dout : ROM_D),
+	.rd0(~sdram_download & ~clearing_ram & ~ROM_OE_N),
+	.wr0(sdram_download ? ioctl_wr : (~ROM_WE_N & rom_we_d[0])),
+	.word0(sdram_download | ROM_WORD),
+	.dout0(psram_dout0),
+	.busy0(psram_busy0),
+
+	.addr1(clearing_ram ? mem_fill_addr[16:0] : WRAM_ADDR),
+	.din1(clearing_ram ? wram_fill_data : WRAM_D),
+	.cs1(~clearing_ram & ~WRAM_CE_N),
+	.wr1(clearing_ram ? mem_fill_we : ~WRAM_CE_N & ~WRAM_WE_N & SNES_SYSCLKF_CE),
+	.dout1(psram_dout1),
+	.busy1(psram_busy1),
+
+	.wf_ovf(psram_wf_ovf)
+);
+
+assign ioctl_wait = psram_busy0 & sdram_download;
+assign ROM_Q  = psram_dout0;
+assign WRAM_Q = psram_dout1;
+
+// SNI debug port (UART memory access): not served
+assign SDRAM_SNI_Q = 8'h00;
+assign SDRAM_SNI_READY = 1'b1;
+
+assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
+`else
 reg [23:0] sdram_download_addr;
 reg [15:0] sdram_download_data;
 reg        sdram_download_wr;
@@ -813,6 +986,7 @@ sdram sdram
 
 assign WRAM_Q = sdr_dout1[7:0];
 assign SDRAM_SNI_Q = sdr_sni_dout[7:0];
+`endif
 
 wire        VRAM_OE_N;
 reg         VRAM_OE_N_DELAYED;
@@ -1210,6 +1384,9 @@ always @(posedge clk_sys) begin
 	if(~old_downloading & cart_download) bk_ena <= 0;
 
 	if(old_downloading & ~cart_download) cart_ready <= 1;
+`ifdef MISTER_CHAMELEON96
+	unsup_info <= old_downloading & ~cart_download & cart_unsup;
+`endif
 
 	if (ssbin_download) ssbin_ready <= 1;
 
@@ -1432,7 +1609,11 @@ ddram ddram
 
 	.cache_rst(~RESET_N),
 
+`ifdef MISTER_CHAMELEON96
+	.rdaddr({10'h06F, ss_ddr_addr[21:3]}), // Save states at $1BC0.0000 (cores/DDR_MAP.md)
+`else
 	.rdaddr({11'b0011_1111_10, ss_ddr_addr[21:3]}), // Save states at $3F80.0000
+`endif
 	.dout(ss_ddr_dout),
 	.rom_din(ss_ddr_din),
 	.rom_be(ss_ddr_be),

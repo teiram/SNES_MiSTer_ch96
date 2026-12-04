@@ -1,0 +1,185 @@
+# --------------------------------------------------------------------------
+#
+# MiSTer on Chameleon96 (5CSEBA6U19I7)
+#
+# WARNING: Do not add files to this project in the Quartus IDE! Add them
+# manually to files.qip instead.
+#
+# --------------------------------------------------------------------------
+
+set_global_assignment -name TOP_LEVEL_ENTITY ch96_top
+set_global_assignment -name FAMILY "Cyclone V"
+set_global_assignment -name DEVICE 5CSEBA6U19I7
+set_global_assignment -name DEVICE_FILTER_PACKAGE UFBGA
+set_global_assignment -name DEVICE_FILTER_PIN_COUNT 484
+set_global_assignment -name DEVICE_FILTER_SPEED_GRADE 7
+set_global_assignment -name PARTITION_NETLIST_TYPE SOURCE -section_id Top
+set_global_assignment -name PARTITION_FITTER_PRESERVATION_LEVEL PLACEMENT_AND_ROUTING -section_id Top
+set_global_assignment -name PARTITION_COLOR 16764057 -section_id Top
+
+set_global_assignment -name LAST_QUARTUS_VERSION "17.1.0 Lite Edition"
+
+set_global_assignment -name GENERATE_RBF_FILE ON
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL
+set_global_assignment -name SAVE_DISK_SPACE OFF
+set_global_assignment -name SMART_RECOMPILE ON
+set_global_assignment -name MIN_CORE_JUNCTION_TEMP "-40"
+set_global_assignment -name MAX_CORE_JUNCTION_TEMP 100
+set_global_assignment -name POWER_PRESET_COOLING_SOLUTION "23 MM HEAT SINK WITH 200 LFPM AIRFLOW"
+set_global_assignment -name POWER_BOARD_THERMAL_MODEL "NONE (CONSERVATIVE)"
+set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS OFF
+set_global_assignment -name OPTIMIZE_POWER_DURING_FITTING OFF
+set_global_assignment -name FINAL_PLACEMENT_OPTIMIZATION ALWAYS
+set_global_assignment -name FITTER_EFFORT "STANDARD FIT"
+set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT"
+set_global_assignment -name ALLOW_POWER_UP_DONT_CARE ON
+set_global_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL
+set_global_assignment -name ROUTER_LCELL_INSERTION_AND_LOGIC_DUPLICATION ON
+set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON
+set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON
+set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON
+set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED
+set_global_assignment -name MUX_RESTRUCTURE ON
+set_global_assignment -name REMOVE_REDUNDANT_LOGIC_CELLS ON
+set_global_assignment -name AUTO_DELAY_CHAINS_FOR_HIGH_FANOUT_INPUT_PINS ON
+set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA ON
+set_global_assignment -name ADV_NETLIST_OPT_SYNTH_WYSIWYG_REMAP ON
+set_global_assignment -name SYNTH_GATED_CLOCK_CONVERSION ON
+set_global_assignment -name PRE_MAPPING_RESYNTHESIS ON
+set_global_assignment -name ROUTER_CLOCKING_TOPOLOGY_ANALYSIS ON
+set_global_assignment -name ECO_OPTIMIZE_TIMING ON
+set_global_assignment -name PERIPHERY_TO_CORE_PLACEMENT_AND_ROUTING_OPTIMIZATION ON
+set_global_assignment -name PHYSICAL_SYNTHESIS_ASYNCHRONOUS_SIGNAL_PIPELINING ON
+set_global_assignment -name ALM_REGISTER_PACKING_EFFORT MEDIUM
+set_global_assignment -name SEED 1
+
+# Chameleon96
+set_global_assignment -name VERILOG_MACRO "MISTER_CHAMELEON96=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_SMALL_VBUF=1"
+set_global_assignment -name SDC_FILE SNES_ch96.sdc
+
+source template/sys/pins_ch96.tcl
+source template/sys/hps_ch96.tcl
+source files_ch96.qip
+
+set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top
+
+set_global_assignment -name PRE_FLOW_SCRIPT_FILE "quartus_sh:template/sys/build_id.tcl"
+set_global_assignment -name POST_FLOW_SCRIPT_FILE "quartus_sh:template/sys/psram/psram_place_check.tcl"
+set_location_assignment PIN_U7 -to I2C2_SCL
+set_location_assignment PIN_U10 -to I2C2_SDA
+set_location_assignment PIN_V11 -to I2S_MCLK
+set_location_assignment PIN_W11 -to I2S_TXC
+set_location_assignment PIN_AA11 -to I2S_TXD
+set_location_assignment PIN_V9 -to I2S_TXFS
+set_location_assignment PIN_W8 -to LCD_B[0]
+set_location_assignment PIN_W7 -to LCD_B[1]
+set_location_assignment PIN_V6 -to LCD_B[2]
+set_location_assignment PIN_V5 -to LCD_B[3]
+set_location_assignment PIN_U6 -to LCD_B[4]
+set_location_assignment PIN_Y8 -to LCD_DE
+set_location_assignment PIN_AB5 -to LCD_G[0]
+set_location_assignment PIN_AA5 -to LCD_G[1]
+set_location_assignment PIN_AA8 -to LCD_G[2]
+set_location_assignment PIN_AB8 -to LCD_G[3]
+set_location_assignment PIN_AB9 -to LCD_G[4]
+set_location_assignment PIN_Y11 -to LCD_G[5]
+set_location_assignment PIN_V10 -to LCD_HSYNC
+set_location_assignment PIN_AB10 -to LCD_PIXEL_CLK
+set_location_assignment PIN_W6 -to LCD_R[0]
+set_location_assignment PIN_Y5 -to LCD_R[1]
+set_location_assignment PIN_AB7 -to LCD_R[2]
+set_location_assignment PIN_AA7 -to LCD_R[3]
+set_location_assignment PIN_AA6 -to LCD_R[4]
+set_location_assignment PIN_V7 -to LCD_VSYNC
+set_location_assignment PIN_Y20 -to LED_BLUE
+set_location_assignment PIN_Y19 -to LED_YELLOW
+set_location_assignment FF_X24_Y66_N44 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|ce_q"
+set_location_assignment FF_X25_Y66_N32 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|oe_q[0]"
+set_location_assignment FF_X29_Y68_N34 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|pn[0]"
+set_location_assignment FF_X29_Y68_N7 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|pn[1]"
+set_location_assignment FF_X29_Y68_N22 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|pn[2]"
+set_location_assignment FF_X29_Y68_N31 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|pn[3]"
+set_location_assignment FF_X29_Y68_N16 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|pp[0]"
+set_location_assignment FF_X29_Y68_N4 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|pp[1]"
+set_location_assignment FF_X29_Y68_N1 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|pp[2]"
+set_location_assignment FF_X29_Y68_N13 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|pp[3]"
+set_location_assignment FF_X24_Y66_N50 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|sio_q[0]"
+set_location_assignment FF_X25_Y67_N38 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|sio_q[1]"
+set_location_assignment FF_X24_Y68_N38 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|sio_q[2]"
+set_location_assignment FF_X24_Y68_N44 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1|sio_q[3]"
+set_location_assignment FF_X27_Y66_N32 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|ce_q"
+set_location_assignment FF_X28_Y66_N20 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|oe_q[0]"
+set_location_assignment FF_X29_Y68_N44 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|pn[0]"
+set_location_assignment FF_X29_Y68_N10 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|pn[1]"
+set_location_assignment FF_X29_Y68_N38 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|pn[2]"
+set_location_assignment FF_X29_Y68_N40 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|pn[3]"
+set_location_assignment FF_X29_Y68_N52 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|pp[0]"
+set_location_assignment FF_X29_Y68_N26 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|pp[1]"
+set_location_assignment FF_X29_Y68_N29 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|pp[2]"
+set_location_assignment FF_X29_Y68_N56 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|pp[3]"
+set_location_assignment FF_X29_Y67_N20 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|sio_q[0]"
+set_location_assignment FF_X30_Y66_N38 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|sio_q[1]"
+set_location_assignment FF_X30_Y66_N2 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|sio_q[2]"
+set_location_assignment FF_X30_Y66_N56 -to "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2|sio_q[3]"
+set_global_assignment -name QIP_FILE template/sys/sys.qip
+set_global_assignment -name SYSTEMVERILOG_FILE template/sys/ch96_top.sv
+set_global_assignment -name QIP_FILE rtl/65C816/65C816.qip
+set_global_assignment -name QIP_FILE rtl/SPC700/SPC700.qip
+set_global_assignment -name QIP_FILE rtl/chip/chip.qip
+set_global_assignment -name VHDL_FILE rtl/CEGen.vhd
+set_global_assignment -name VHDL_FILE rtl/SWRAM.vhd
+set_global_assignment -name VHDL_FILE rtl/SMP.vhd
+set_global_assignment -name VHDL_FILE rtl/PPU_PKG.vhd
+set_global_assignment -name VHDL_FILE rtl/PPU.vhd
+set_global_assignment -name VHDL_FILE rtl/CPU.vhd
+set_global_assignment -name VHDL_FILE rtl/DSP_PKG.vhd
+set_global_assignment -name VHDL_FILE rtl/DSP.vhd
+set_global_assignment -name VHDL_FILE rtl/SNES.vhd
+set_global_assignment -name VERILOG_FILE rtl/main.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/cheatcodes.sv
+set_global_assignment -name VHDL_FILE rtl/bram.vhd
+set_global_assignment -name VHDL_FILE rtl/mlab.vhd
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ddram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ioport.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/lightgun.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/miracle.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/hps_ext.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/savestates.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/savestates_regs.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/savestates_map.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/savestates_sa1.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/savestate_ui.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/sni.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/uart.sv
+set_global_assignment -name SYSTEMVERILOG_FILE SNES.sv
+set_global_assignment -name QIP_FILE template/sys/psram/psram.qip
+set_global_assignment -name VERILOG_FILE rtl/ch96/pll_ch96.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ch96/snes_psram.sv
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to LCD_B[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to LCD_DE
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to LCD_G[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to LCD_HSYNC
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to LCD_PIXEL_CLK
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to LCD_R[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to LCD_VSYNC
+set_instance_assignment -name PLL_COMPENSATION_MODE DIRECT -to "*pll_ch96_0002*|altera_pll:altera_pll_i*|*"
+set_instance_assignment -name IO_STANDARD "1.8 V" -to I2C2_SCL
+set_instance_assignment -name IO_STANDARD "1.8 V" -to I2C2_SDA
+set_instance_assignment -name IO_STANDARD "1.8 V" -to I2S_MCLK
+set_instance_assignment -name IO_STANDARD "1.8 V" -to I2S_TXC
+set_instance_assignment -name IO_STANDARD "1.8 V" -to I2S_TXD
+set_instance_assignment -name IO_STANDARD "1.8 V" -to I2S_TXFS
+set_instance_assignment -name IO_STANDARD "1.8 V" -to LCD_B[*]
+set_instance_assignment -name IO_STANDARD "1.8 V" -to LCD_DE
+set_instance_assignment -name IO_STANDARD "1.8 V" -to LCD_G[*]
+set_instance_assignment -name IO_STANDARD "1.8 V" -to LCD_HSYNC
+set_instance_assignment -name IO_STANDARD "1.8 V" -to LCD_PIXEL_CLK
+set_instance_assignment -name IO_STANDARD "1.8 V" -to LCD_R[*]
+set_instance_assignment -name IO_STANDARD "1.8 V" -to LCD_VSYNC
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to I2C2_SCL
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to I2C2_SDA
+set_hps_location_assignment HPSINTERFACEPERIPHERALI2C_X52_Y60_N111 -to hdmi_i2c -entity sys_top
+set_hps_location_assignment HPSINTERFACEPERIPHERALSPIMASTER_X52_Y72_N111 -to spi -entity sys_top
+set_hps_location_assignment HPSINTERFACEPERIPHERALUART_X52_Y67_N111 -to uart -entity sys_top

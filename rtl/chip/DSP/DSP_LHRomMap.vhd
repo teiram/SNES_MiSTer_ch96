@@ -8,7 +8,12 @@ use IEEE.STD_LOGIC_TEXTIO.all;
 
 entity DSP_LHRomMap is
 	generic (
-		USE_DSPn	: in std_logic := '1'
+		USE_DSPn	: in std_logic := '1';
+		-- Chameleon96 (PSRAM): also latch ROM_ADDR and pulse ROM_RD one MCLK after
+		-- SYSCLKF_CE, when the new CPU/DMA address is already stable, so the read
+		-- starts 2 MCLK before the stock SYSCLKR_CE strobe. The SYSCLKF_CE pulse
+		-- (an SDRAM refresh slot, same address) is left out. '0' = stock behaviour.
+		EARLY_ROM	: in std_logic := '0'
 	);
 	port(
 		MCLK			: in std_logic;
@@ -102,6 +107,7 @@ architecture rtl of DSP_LHRomMap is
 	signal MAP_CC_SEL 	: std_logic;
 	signal DSP_CLK	  		: integer;
 	signal ROM_RD	  		: std_logic;
+	signal SYSCLKF_CE_D	: std_logic;
 	
 
 begin
@@ -369,11 +375,12 @@ begin
 	process (MCLK)
 	begin
 		if rising_edge(MCLK) then
-			if SYSCLKR_CE = '1' then
+			SYSCLKF_CE_D <= SYSCLKF_CE;
+			if SYSCLKR_CE = '1' or (EARLY_ROM = '1' and SYSCLKF_CE_D = '1') then
 				ROM_ADDR <= CART_ADDR and ROM_MASK;
 			end if;
 			
-			if SYSCLKR_CE = '1' or SYSCLKF_CE = '1' then
+			if SYSCLKR_CE = '1' or (EARLY_ROM = '0' and SYSCLKF_CE = '1') or (EARLY_ROM = '1' and SYSCLKF_CE_D = '1') then
 				ROM_RD <= '1';
 			else
 				ROM_RD <= '0';
