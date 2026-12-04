@@ -33,9 +33,12 @@ assign ADC_BUS  = 'Z;
 wire psram_ready;      // clk_sys: both PSRAMs calibrated
 wire psram_cal_fail;   // calibration fell back to the default capture point
 wire ioctl_wait;
-// SA-1 and SuperFX read the ROM every 2 MCLK, faster than a PSRAM read: they are left
-// out (main USE_SA1 = USE_GSU = 0). Such a cartridge holds the core in reset with an
-// OSD message instead of running on the plain LoROM/HiROM map.
+wire [1:0] rom_seq;    // main ROM_SEQ: 0 SuperFX owns the ROM bus, 1 its ROM_ADDR is a real access
+wire rom_wait;         // bridge: the SuperFX's ROM byte is not there yet (main ROM_WAIT)
+// SA-1 and SuperFX read the ROM every 2 MCLK, faster than a PSRAM read. The SuperFX is
+// served by the bridge's read-ahead and a ROM wait (rom_seq/rom_wait); the SA-1 is left
+// out (main USE_SA1 = 0): an SA-1 cartridge holds the core in reset with an OSD message
+// instead of running on the plain LoROM/HiROM map.
 wire cart_unsup;
 reg  unsup_info = 0;
 `endif
@@ -47,7 +50,7 @@ assign LED_USER  = cart_download | ssbin_download | spc_download | (status[23] &
 `ifdef MISTER_CHAMELEON96
 reg [24:0] led_cnt = 0;
 always @(posedge clk_sys) led_cnt <= led_cnt + 1'd1;
-// SA-1 / SuperFX cartridge (not built, see main below): the disk LED blinks fast
+// SA-1 cartridge (not built, see main below): the disk LED blinks fast
 assign LED_DISK  = {cart_unsup, cart_unsup & led_cnt[22]};
 // PSRAM calibration failed after all retries: the power LED blinks (~1 Hz)
 assign LED_POWER = {psram_cal_fail, psram_cal_fail & led_cnt[24]};
@@ -279,7 +282,7 @@ parameter CONF_STR = {
 	"Save to state 4,",
 `ifdef MISTER_CHAMELEON96
 	"Restore state 4,",
-	"SA-1/SuperFX: not supported;",
+	"SA-1: not supported;",
 `else
 	"Restore state 4;",
 `endif
@@ -429,7 +432,7 @@ end
 reg        PAL;
 reg  [7:0] rom_type;
 `ifdef MISTER_CHAMELEON96
-assign cart_unsup = (rom_type[7:4] == 4'h6) | (rom_type[7:4] == 4'h7);
+assign cart_unsup = (rom_type[7:4] == 4'h6);
 `endif
 reg [23:0] rom_mask, ram_mask;
 reg  [3:0] ram_size;
@@ -529,7 +532,8 @@ reg [15:0] main_audio_r;
 
 main
 `ifdef MISTER_CHAMELEON96
-#(.USE_SA1(1'b0), .USE_GSU(1'b0), .EARLY_ROM(1'b1))
+// SuperFX: GSU ROM reads through the bridge read-ahead + ROM_WAIT; SA-1 left out
+#(.USE_SA1(1'b0), .USE_GSU(1'b1), .EARLY_ROM(1'b1))
 `endif
 main
 (
@@ -684,6 +688,10 @@ main
 	.SS_DDR_BE(ss_ddr_be),
 	.SS_DDR_REQ(ss_ddr_req),
 
+`ifdef MISTER_CHAMELEON96
+	.ROM_SEQ(rom_seq),
+	.ROM_WAIT(rom_wait),
+`endif
 	.AUDIO_L(main_audio_l),
 	.AUDIO_R(main_audio_r)
 );
@@ -873,9 +881,13 @@ snes_psram #(.CAL_BASE(23'h7EFF00)) psram
 
 	.addr0(sdram_download ? addr_download : ROM_ADDR),
 	.din0(sdram_download ? ioctl_dout : ROM_D),
-	.rd0(~sdram_download & ~clearing_ram & ~ROM_OE_N),
+	// SuperFX: its ROM_RD_N pulses every 2 MCLK whatever the address shows; read while
+	// ROM_ADDR is a real access instead (from its first MCLK, never PBR:R15 between accesses)
+	.rd0(~sdram_download & ~clearing_ram & (rom_seq[0] ? rom_seq[1] : ~ROM_OE_N)),
 	.wr0(sdram_download ? ioctl_wr : (~ROM_WE_N & rom_we_d[0])),
 	.word0(sdram_download | ROM_WORD),
+	.seq0(~sdram_download & rom_seq[0]),
+	.rd0_busy(rom_wait),
 	.dout0(psram_dout0),
 	.busy0(psram_busy0),
 

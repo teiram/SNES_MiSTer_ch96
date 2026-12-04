@@ -1,5 +1,5 @@
 #!/bin/sh
-# Compile the SNES core VHDL (CPU, PPU, SMP, DSP, LoROM/HiROM map) with GHDL.
+# Compile the SNES core VHDL (CPU, PPU, SMP, DSP, LoROM/HiROM and GSU maps) with GHDL.
 # Quartus accepts a few constructs GHDL rejects; they are fixed in copies under
 # $B/src, the core sources stay untouched.
 #   usage: ghdl_prep.sh <build dir>     (also imports this folder's tb_*.vhd)
@@ -14,7 +14,7 @@ if [ ! -f "$B/altera_mf/altera_mf-obj08.cf" ]; then
   ghdl -a --std=08 -frelaxed -fsynopsys --work=altera_mf --workdir="$B/altera_mf" \
     "$Q/altera_mf_components.vhd" "$Q/altera_mf.vhd" 2>/dev/null
 fi
-FILES="65C816/*.vhd SPC700/*.vhd bram.vhd mlab.vhd CEGen.vhd SWRAM.vhd SMP.vhd PPU_PKG.vhd PPU.vhd CPU.vhd DSP_PKG.vhd DSP.vhd SNES.vhd chip/DSP/*.vhd chip/SRTC.vhd"
+FILES="65C816/*.vhd SPC700/*.vhd bram.vhd mlab.vhd CEGen.vhd SWRAM.vhd SMP.vhd PPU_PKG.vhd PPU.vhd CPU.vhd DSP_PKG.vhd DSP.vhd SNES.vhd chip/DSP/*.vhd chip/SRTC.vhd chip/GSU/*.vhd"
 rm -f "$B/src/"*.vhd
 for f in $FILES; do for g in $R/$f; do
   d="$B/src/$(echo "${g#$R/}" | tr / _)"

@@ -75,13 +75,15 @@ set clk_sys  [get_clocks "$snes_pll|counter[0].output_counter|divclk"]
 set clk_ram  [get_clocks "$snes_pll|counter[1].output_counter|divclk"]
 set clk_cap  [get_clocks "$snes_pll|counter[2].output_counter|divclk"]
 
-# stock SNES.sdc: Cx4 RAMs on the inverted clk_sys (C0 here, C2 on the DE10 PLL).
-# GSU (SuperFX) is not built for the Chameleon96 (main USE_GSU = 0).
+# stock SNES.sdc: GSU cache and Cx4 RAMs on the inverted clk_sys (C0 here, C2 on the
+# DE10 PLL). SA-1 is not built for the Chameleon96 (main USE_SA1 = 0).
+create_generated_clock -name GSU_CACHE_CLK -source [get_pins -compatibility_mode {*|pll|pll_inst|altera_pll_i|*[0].*|divclk}] \
+							  -invert [get_pins -compatibility_mode {*|emu|main|GSUMap|GSU|CACHE|altsyncram_component|auto_generated|*|clk0}]
 create_generated_clock -name CX4_MEM_CLK -source [get_pins -compatibility_mode {*|pll|pll_inst|altera_pll_i|*[0].*|divclk}] \
 							  -invert [get_pins -compatibility_mode {*|emu|main|CX4Map|CX4|DATA_RAM|altsyncram_component|auto_generated|*|clk0 \
 														*|emu|main|CX4Map|CX4|DATA_ROM|spram_sz|altsyncram_component|auto_generated|altsyncram1|*|clk0 }]
 derive_clock_uncertainty
-set_clock_groups -asynchronous -group [get_clocks { CX4_MEM_CLK }]
+set_clock_groups -asynchronous -group [get_clocks { GSU_CACHE_CLK CX4_MEM_CLK }]
 set_false_path -from [get_registers {*|emu|en216p}]
 
 # PSRAM read capture: the pad sampling on clk_cap is untimed, the calibration finds the eye
@@ -103,4 +105,6 @@ set_multicycle_path -hold  -end 0 -to [get_registers {*snes_psram:psram|ph1}]
 # (WRAM) before the CPU's sampling edge (rtl/ch96/sim, snes_psram_tb margins), so allow
 # 3 clk_ram (23 ns, the stock sdram -> main budget) instead of the single clk_ram period
 # the default relation picks.
-set_max_delay 23 -from [get_registers {*snes_psram:psram|dout0[*] *snes_psram:psram|dout1[*]}] -to $clk_sys
+# rd0_busy (SuperFX ROM wait) changes only on the clk_ram edge after the bridge's sample
+# point, 3 clk_ram before the next clk_sys edge, so it shares that budget.
+set_max_delay 23 -from [get_registers {*snes_psram:psram|dout0[*] *snes_psram:psram|dout1[*] *snes_psram:psram|rd0_busy}] -to $clk_sys

@@ -1,7 +1,7 @@
 # SNES on the Chameleon96
 
 Build: `SNES_ch96.qpf` (Quartus 17.1, `quartus_sh --flow compile SNES_ch96.qpf`), result
-`output_files/SNES_ch96.rbf`. Every change outside `rtl/ch96/` sits under
+`output_files/SNES_ch96.rbf`. One revision, SuperFX included. Every change outside `rtl/ch96/` sits under
 `` `ifdef MISTER_CHAMELEON96 `` or is a parameter/generic with a stock default
 (`main.v` `EARLY_ROM`, `DSP_LHRomMap` / `SufamiMap` `EARLY_ROM`), so the DE10 build
 (`SNES.qpf`) is unchanged. `files_ch96.qip` lists the core sources itself (files.qip
@@ -11,7 +11,8 @@ names the DE10 `SNES.sdc`): keep it in step with `files.qip`.
 
 | supported | not supported (v1) |
 |---|---|
-| LoROM, HiROM, ExHiROM, DSP-1..4, ST010/011, OBC-1, S-RTC, Sufami Turbo | SA-1, SuperFX/GSU: left out (`USE_SA1 = USE_GSU = 0`); such a cart holds the core in reset, shows "SA-1/SuperFX: not supported" and blinks the disk LED |
+| LoROM, HiROM, ExHiROM, DSP-1..4, ST010/011, OBC-1, S-RTC, Sufami Turbo | SA-1: left out (`USE_SA1 = 0`); such a cart holds the core in reset, shows "SA-1: not supported" and blinks the disk LED |
+| SuperFX/GSU (read-ahead + ROM wait, below) | |
 | | Cx4, SDD-1, SPC7110, BS-X: built, but their ROM fetches still use the stock strobes; not yet simulated against the PSRAM (see below) |
 | | CPU turbo (option hidden: a 4-MCLK ROM cycle is shorter than a PSRAM read) |
 | | MSU-1 (still at the stock DDR3 address beyond the board) |
@@ -53,6 +54,31 @@ edge, `tb_snes_window`):
 | WRAM via $2180 (6 MCLK) | 16 | 34 |
 | WRAM (8 MCLK) | 22 | 46 |
 
+### SuperFX
+
+The GSU runs code from ROM (cache fills, `GETB`/`ROM` loads) one byte per 5 MCLK at
+consecutive addresses, but shows each address only 16-24 clk_ram before it takes the
+byte, and its `ROM_RD_N` pulses every 2 MCLK whatever `ROM_A` holds. Three changes:
+
+* **Real accesses only.** `GSU` exports `ROM_ACC` (`main` `ROM_SEQ`): bit 0 = the GSU
+  owns the ROM bus, bit 1 = its address is a cache / load / fetch access. While bit 0 is
+  set the bridge reads on bit 1 instead of `ROM_OE_N` (never on PBR:R15 between accesses).
+  The CPU path of the GSU map gets the same `EARLY_ROM` strobe as `DSP_LHRomMap`.
+* **Read-ahead** in `snes_psram` (`RA = 1`, only while `seq0`): after each GSU demand the
+  bridge keeps the words with the next two bytes in a 16-word direct-mapped buffer (word
+  reads while chip 1 is idle). A hit is answered 2 clk_ram after the sample point; the
+  lookup is registered (timing: the CPU address mux sits in front of the sample).
+* **ROM wait.** `rd0_busy` (`main` `ROM_WAIT`) holds the GSU at the last count of a
+  ROM access while the byte is not in `dout0`; it changes only on the clk_ram after the
+  sample point, so a late byte costs whole MCLKs. The stock map ties `ROM_WAIT` to 0.
+
+Replay (`snes_psram_tb`, a Yoshi's Island boot-to-intro window cut from a GHDL run,
+`+wram=` from `wram_seed.py`, `+skip=`): 8,145 GSU reads, 0 wrong bytes, 172 stalls
+(2 %), worst ready margin 7 clk_ram; CPU ROM margin 20. Board (Dec 4 2026): SuperFX
+games and non-SuperFX games play correctly on this build. Not cycle-exact while the
+GSU stalls. (Tested as a separate `SNES_ch96_gsu` revision, then folded into
+`SNES_ch96`: the GSU cache clock is in `SNES_ch96.sdc`.)
+
 ### Clocks
 
 `rtl/ch96/pll_ch96.v` (ip-generate 17.1, compensation DIRECT set in `files_ch96.qip`):
@@ -77,6 +103,9 @@ updates them at least 8 clk_ram before the CPU samples).
    against two `aps6404l_model`s, downloads the ROM through ch0 paced on `busy0`, then
    replays the stimulus and checks every ROM/WRAM byte at the CPU's sampling edge.
 
+SuperFX replays add the stimulus columns 12/13 (`seq0`, real access) and count
+GSU bytes separately: a byte that is not ready is a stall (`rd0_busy`), not an error.
+
 Results (Dec 2026): synthetic ROM 800k MCLK, 96 k ROM and 5.3 k WRAM checks, no bad or
 late byte, minimum margin ROM 8 / WRAM 14 clk_ram; a 1 MB commercial LoROM, 800k MCLK
 of boot and attract mode, 22 k ROM / 67 k WRAM checks, margin ROM 20 / WRAM 26.
@@ -86,5 +115,8 @@ of boot and attract mode, 22 k ROM / 67 k WRAM checks, margin ROM 20 / WRAM 26.
 * Cx4 / SDD-1 / SPC7110 / BS-X: early strobe for their CPU path, and a window
   simulation of their own ROM fetches (Cx4 cache fill strobes every 2 MCLK while busy;
   SDD-1 decompressor reads on every R/F pulse; SDD-1 also uses 16-bit ROM reads).
+* SA-1 (ROM every 2 MCLK, CPU-like random access) is not attempted.
+* clk_ram setup slack is +0.008 ns (Dec 4 2026 build; worst paths inside the bridge,
+  address -> `dout0`): check it after every rebuild.
 * Board (Dec 4 2026): Castlevania, Super Mario and Tales of Phantasia (6 MB ExHiROM) play
   correctly. Still to check: repeated cold power-on, OSD reset, a DSP-1 game, SRAM saves.

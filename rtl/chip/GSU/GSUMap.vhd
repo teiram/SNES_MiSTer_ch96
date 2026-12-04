@@ -7,6 +7,11 @@ use IEEE.STD_LOGIC_UNSIGNED.ALL;
 use IEEE.STD_LOGIC_TEXTIO.all;
 
 entity GSUMap is
+	generic (
+		-- Chameleon96 (PSRAM): latch the CPU's ROM address and pulse ROM_RD_N one MCLK
+		-- after SYSCLKF_CE as well (GSU / DSP_LHRomMap EARLY_ROM). '0' = stock behaviour.
+		EARLY_ROM	: in std_logic := '0'
+	);
 	port(
 		MCLK			: in std_logic;
 		RST_N			: in std_logic;
@@ -36,6 +41,8 @@ entity GSUMap is
 		ROM_CE_N		: out std_logic;
 		ROM_OE_N		: out std_logic;
 		ROM_WORD		: out std_logic;
+		ROM_SEQ		: out std_logic_vector(1 downto 0);	-- Chameleon96 PSRAM: 0 GSU owns the ROM bus, 1 ROM_ADDR is a real GSU access
+		ROM_WAIT		: in std_logic := '0';					-- Chameleon96 PSRAM: ROM_Q not valid yet (GSU holds its access)
 		
 		BSRAM_ADDR	: out std_logic_vector(19 downto 0);
 		BSRAM_D		: out std_logic_vector(7 downto 0);
@@ -71,6 +78,7 @@ begin
 	MAP_ACTIVE <= MAP_SEL;
 	
 	GSU : entity work.GSU
+	generic map(EARLY_ROM => EARLY_ROM)
 	port map(
 		CLK			=> MCLK,
 		RST_N			=> RST_N and MAP_SEL,
@@ -90,6 +98,8 @@ begin
 		ROM_A			=> ROM_A,
 		ROM_DI		=> ROM_Q(7 downto 0),
 		ROM_RD_N		=> ROM_OE_N,
+		ROM_ACC		=> ROM_SEQ,
+		ROM_WAIT		=> ROM_WAIT,
 		
 		RAM_A			=> RAM_A,
 		RAM_DI		=> BSRAM_Q,

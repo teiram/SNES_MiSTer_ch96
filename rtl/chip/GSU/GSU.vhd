@@ -6,6 +6,11 @@ library work;
 use work.GSU_PKG.all;
 
 entity GSU is
+	generic (
+		-- Chameleon96 (PSRAM): latch the CPU's ROM address and pulse ROM_RD_N one MCLK
+		-- after SYSCLKF_CE as well (DSP_LHRomMap EARLY_ROM). '0' = stock behaviour.
+		EARLY_ROM	: in std_logic := '0'
+	);
 	port(
 		CLK			: in std_logic;
 
@@ -29,6 +34,8 @@ entity GSU is
 		ROM_A   		: out std_logic_vector(20 downto 0);
 		ROM_DI		: in std_logic_vector(7 downto 0);
 		ROM_RD_N		: out std_logic;							--for MISTer sdram
+		ROM_ACC		: out std_logic_vector(1 downto 0);	--Chameleon96 PSRAM: 0 GSU owns the ROM bus, 1 its ROM_A is a real access
+		ROM_WAIT		: in std_logic := '0';						--Chameleon96 PSRAM: ROM_DI not valid yet, hold the access at its last count
 				
 		RAM_A			: out std_logic_vector(16 downto 0);
 		RAM_DI		: in std_logic_vector(7 downto 0);
@@ -223,6 +230,7 @@ architecture rtl of GSU is
 	signal SNES_CACHE_ADDR 	: std_logic_vector(8 downto 0);
 --	signal GSU_ROM_RD 		: std_logic;
 	signal ROM_RD_CNT 		: unsigned(1 downto 0);
+	signal SYSCLKF_CE_D		: std_logic;
 	
 	signal GO_CNT 				: unsigned(15 downto 0);
 
@@ -386,6 +394,8 @@ begin
 	end process; 
 	
 	GSU_ROM_ACCESS <= GSU_MEM_ACCESS and RON and not SS_MEM_BUSY;
+	ROM_ACC(0) <= GSU_ROM_ACCESS;
+	ROM_ACC(1) <= GSU_ROM_ACCESS when ROMST = ROMST_CACHE or ROMST = ROMST_LOAD or ROMST = ROMST_FETCH else '0';
 	GSU_RAM_ACCESS <= GSU_MEM_ACCESS and RAN and not SS_MEM_BUSY;
 	
 	
@@ -1158,7 +1168,9 @@ begin
 						end if;
 					
 					when ROMST_LOAD =>
-						if RON = '1' then
+						if RON = '1' and ROM_ACCESS_CNT = 0 and ROM_WAIT = '1' then
+							null;	-- Chameleon96 PSRAM: the byte is not there yet, hold the access
+						elsif RON = '1' then
 							ROM_ACCESS_CNT <= ROM_ACCESS_CNT - 1;
 							if ROM_ACCESS_CNT = 0 then
 								ROMDR <= ROM_DI;
@@ -1172,7 +1184,9 @@ begin
 						end if;
 					
 					when ROMST_FETCH =>
-						if RON = '1' then
+						if RON = '1' and ROM_ACCESS_CNT = 0 and ROM_WAIT = '1' then
+							null;	-- Chameleon96 PSRAM: the byte is not there yet, hold the access
+						elsif RON = '1' then
 							ROM_ACCESS_CNT <= ROM_ACCESS_CNT - 1;
 							if ROM_ACCESS_CNT = 0 then
 								ROM_BUF <= ROM_DI;
@@ -1187,7 +1201,9 @@ begin
 						ROMST <= ROMST_IDLE;
 					
 					when ROMST_CACHE =>
-						if RON = '1' then
+						if RON = '1' and ROM_ACCESS_CNT = 0 and ROM_WAIT = '1' then
+							null;	-- Chameleon96 PSRAM: the byte is not there yet, hold the access
+						elsif RON = '1' then
 							ROM_ACCESS_CNT <= ROM_ACCESS_CNT - 1;
 							if ROM_ACCESS_CNT = 0 then
 								ROM_BUF <= ROM_DI;
@@ -1241,8 +1257,9 @@ begin
 			ROM_RD_CNT <= (others => '0');
 		elsif rising_edge(CLK) then
 			ROM_RD_N <= '1';
+			SYSCLKF_CE_D <= SYSCLKF_CE;
 			if GSU_ROM_ACCESS = '0' then
-				if SYSCLKR_CE = '1' or SYSCLKF_CE = '1' then
+				if SYSCLKR_CE = '1' or (EARLY_ROM = '0' and SYSCLKF_CE = '1') or (EARLY_ROM = '1' and SYSCLKF_CE_D = '1') then
 					ROM_RD_N <= '0';
 					ROM_RD_CNT <= (others => '0');
 				end if;
@@ -1254,7 +1271,7 @@ begin
 				end if;
 			end if;
 			
-			if SYSCLKR_CE = '1' then
+			if SYSCLKR_CE = '1' or (EARLY_ROM = '1' and SYSCLKF_CE_D = '1') then
 				SNES_ROM_ADDR <= ADDR;
 			end if;
 		end if;

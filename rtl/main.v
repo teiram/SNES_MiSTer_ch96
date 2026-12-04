@@ -139,6 +139,9 @@ module main (
 	output      [7:0] SS_DDR_BE,
 	output            SS_DDR_REQ,
 
+	output      [1:0] ROM_SEQ,     // Chameleon96 PSRAM: 0 SuperFX owns the ROM bus, 1 ROM_ADDR is a real SuperFX access
+	input             ROM_WAIT,    // Chameleon96 PSRAM: ROM_Q not valid yet, the SuperFX holds its access (DE10: open = 0)
+
 	output     [15:0] AUDIO_L,
 	output     [15:0] AUDIO_R
 );
@@ -577,10 +580,12 @@ wire        GSU_BSRAM_CE_N;
 wire        GSU_BSRAM_OE_N;
 wire        GSU_BSRAM_WE_N;
 
+wire  [1:0] GSU_ROM_SEQ;
+
 generate
 if (USE_GSU == 1'b1) begin
 
-GSUMap GSUMap
+GSUMap #(.EARLY_ROM(EARLY_ROM)) GSUMap
 (
 	.mclk(MCLK),
 	.rst_n(RESET_N),
@@ -609,6 +614,8 @@ GSUMap GSUMap
 	.rom_ce_n(GSU_ROM_CE_N),
 	.rom_oe_n(GSU_ROM_OE_N),
 	.rom_word(GSU_ROM_WORD),
+	.rom_seq(GSU_ROM_SEQ),
+	.rom_wait(ROM_WAIT),
 
 	.bsram_addr(GSU_BSRAM_ADDR),
 	.bsram_d(GSU_BSRAM_D),
@@ -629,11 +636,14 @@ GSUMap GSUMap
 	.ss_wr(SS_BUSY & SS_GSU_SEL & ~CPUWR_N),
 	.ss_do(SS_GSU_DI)
 );
-end else
+end else begin
 assign MAP_ACTIVE[2] = 0;
+assign GSU_ROM_SEQ = 2'b00;
+end
 endgenerate
 
 assign GSU_ACTIVE = MAP_ACTIVE[2];
+assign ROM_SEQ = {2{MAP_ACTIVE[2]}} & GSU_ROM_SEQ;
 
 wire [7:0]  SA1_DO;
 wire        SA1_IRQ_N;

@@ -30,7 +30,8 @@ entity tb_snes_window is
 		ROM_MASK   : natural := 16#0FFFFF#;
 		RAM_MASK   : natural := 0;
 		MAP_CTRL   : natural := 0;            -- rom_type as Main sends it
-		EARLY      : natural := 0;            -- DSP_LHRomMap EARLY_ROM
+		EARLY      : natural := 0;            -- DSP_LHRomMap / GSUMap EARLY_ROM
+		MAPPER     : natural := 0;            -- 0: DSP_LHRomMap, 1: GSUMap (SuperFX)
 		EARLY_WRAM : natural := 0;            -- 1: WRAM read on chip select + new address
 		SAMPLE_N   : natural := 2;            -- 1..5
 		LAT_ROM    : natural := 2;
@@ -41,6 +42,8 @@ entity tb_snes_window is
 		NCYC       : natural := 400000;       -- MCLK cycles to run
 		TRACE_FILE : string  := "trace.txt";
 		STIM_FILE  : string  := "";           -- per-MCLK bridge stimulus for snes_psram_tb
+		STIM_FROM  : natural := 0;            -- stimulus only for MCLK in [STIM_FROM, STIM_TO)
+		STIM_TO    : natural := natural'high;
 		DBG_FROM   : natural := 0;            -- print every MCLK in [DBG_FROM, DBG_TO)
 		DBG_TO     : natural := 0
 	);
@@ -95,6 +98,14 @@ architecture sim of tb_snes_window is
 	signal ram_cyc       : natural := 0;
 	signal r_req_t, w_req_t : natural := 0;
 	signal r_req_a, w_req_a : natural := 16#FFFFFFF#;
+
+	-- GSU ROM latch (MAPPER = 1): high before the MCLK edge at which the GSU stores
+	-- ROM_DI; gsu_cls 0 = cache fill, 1 = instruction fetch, 2 = data load (GETB/R14)
+	signal gsu_latch     : std_logic := '0';
+	signal gsu_cls       : natural range 0 to 2 := 0;
+	signal gsu_rom_acc   : std_logic := '0';     -- GSU owns the ROM bus (GSU_ROM_ACCESS)
+	signal gsu_seq       : std_logic_vector(1 downto 0) := "00";  -- GSUMap ROM_SEQ (owns, real access)
+	signal map_rom_addr  : std_logic_vector(22 downto 0);
 begin
 	-- ------------------------------------------------------------------
 	-- clocks: MCLK rises on every 6th clk_ram rising edge
@@ -186,6 +197,7 @@ begin
 		AUDIO_L => open, AUDIO_R => open
 	);
 
+	lh_g : if MAPPER = 0 generate
 	map_i : entity work.DSP_LHRomMap
 		generic map (USE_DSPn => '0', EARLY_ROM => std_logic(to_unsigned(EARLY, 1)(0)))
 		port map (
@@ -203,6 +215,42 @@ begin
 		SS_BUSY => '0', SS_RAM_A => (others => '0'), SS_DSPN_RAM_SEL => '0', SS_DSPN_REGS_SEL => '0',
 		SS_DI => x"00", SS_DO => open
 	);
+	end generate;
+
+	gsu_g : if MAPPER = 1 generate
+	begin
+	map_i : entity work.GSUMap
+		generic map (EARLY_ROM => std_logic(to_unsigned(EARLY, 1)(0)))
+		port map (
+		MCLK => mclk, RST_N => rst_n, ENABLE => '1',
+		CA => CA, DI => DO, DO => DI, CPURD_N => CPURD_N, CPUWR_N => CPUWR_N,
+		PA => PA, PARD_N => PARD_N, PAWR_N => PAWR_N, ROMSEL_N => ROMSEL_N, RAMSEL_N => RAMSEL_N,
+		SYSCLKF_CE => SYSCLKF_CE, SYSCLKR_CE => SYSCLKR_CE, REFRESH => REFRESH, IRQ_N => IRQ_N,
+		ROM_ADDR => map_rom_addr, ROM_Q => ROM_Q, ROM_CE_N => ROM_CE_N, ROM_OE_N => ROM_OE_N, ROM_WORD => ROM_WORD,
+		ROM_SEQ => gsu_seq,
+		BSRAM_ADDR => BSRAM_ADDR, BSRAM_D => BSRAM_D, BSRAM_Q => BSRAM_Q,
+		BSRAM_CE_N => BSRAM_CE_N, BSRAM_OE_N => BSRAM_OE_N, BSRAM_WE_N => BSRAM_WE_N,
+		MAP_ACTIVE => open, MAP_CTRL => std_logic_vector(to_unsigned(MAP_CTRL, 8)),
+		ROM_MASK => std_logic_vector(to_unsigned(ROM_MASK, 24)),
+		BSRAM_MASK => std_logic_vector(to_unsigned(RAM_MASK, 24)),
+		TURBO => '0', FASTROM => '1',
+		SS_BUSY => '0', SS_WR => '0', SS_DO => open
+	);
+	ROM_ADDR <= '0' & map_rom_addr;
+	-- the GSU's ROM state, through external names (after map_i is elaborated)
+	mon : block
+		alias romst  is << signal ^.map_i.GSU.ROMST : std_logic_vector(2 downto 0) >>;
+		alias en     is << signal ^.map_i.GSU.EN : std_logic >>;
+		alias ron    is << signal ^.map_i.GSU.RON : std_logic >>;
+		alias acnt   is << signal ^.map_i.GSU.ROM_ACCESS_CNT : unsigned(2 downto 0) >>;
+		alias racc   is << signal ^.map_i.GSU.GSU_ROM_ACCESS : std_logic >>;
+	begin
+		gsu_rom_acc <= racc;
+		gsu_latch <= '1' when en = '1' and ron = '1' and acnt = 0 and
+		                      (romst = "011" or romst = "001" or romst = "110") else '0';
+		gsu_cls   <= 0 when romst = "011" else 1 when romst = "001" else 2;
+	end block;
+	end generate;
 
 	-- ------------------------------------------------------------------
 	-- BRAM-backed memories, as SNES.sv (registered read, 1 MCLK)
@@ -322,7 +370,8 @@ begin
 	WRAM_Q <= wram_byte;
 
 	-- per-MCLK stimulus for the Verilator replay of the real bridge (snes_psram_tb):
-	--   <addr0> <rd0> <word0> <addr1> <cs1> <wr1> <din1> <chk0> <q0> <chk1> <q1>
+	--   <addr0> <rd0> <word0> <addr1> <cs1> <wr1> <din1> <chk0> <q0> <chk1> <q1> <seq0> <seqv0>
+	--   (seq0: the GSU owns the ROM bus; seqv0: ROM_ADDR is a real GSU access, GSUMap ROM_SEQ)
 	-- values as they are before the MCLK edge; chk0/chk1: the CPU samples the ROM /
 	-- WRAM byte q0/q1 at this edge (the value this run, with LAT=2, delivered).
 	stim_g : if STIM_FILE /= "" generate
@@ -330,16 +379,19 @@ begin
 			file sf : text open write_mode is STIM_FILE;
 			variable o : line;
 			variable wr1, c0, c1 : std_logic;
+			variable sc : natural := 0;
 		begin
-			if rising_edge(mclk) and rst_n = '1' then
+			if rising_edge(mclk) then sc := sc + 1; end if;
+			if rising_edge(mclk) and rst_n = '1' and sc >= STIM_FROM and sc < STIM_TO then
 				wr1 := (not WRAM_CE_N) and (not WRAM_WE_N) and SYSCLKF_CE;
-				c0  := SYSCLKF_CE and (not CPURD_N) and (not ROMSEL_N);
+				c0  := (SYSCLKF_CE and (not CPURD_N) and (not ROMSEL_N)) or gsu_latch;
 				c1  := SYSCLKF_CE and (not WRAM_CE_N) and (not WRAM_OE_N);
 				hwrite(o, ROM_ADDR); write(o, ' '); write(o, not ROM_OE_N); write(o, ' '); write(o, ROM_WORD);
 				write(o, ' '); hwrite(o, "000" & WRAM_ADDR); write(o, ' '); write(o, not WRAM_CE_N);
 				write(o, ' '); write(o, wr1); write(o, ' '); hwrite(o, WRAM_D);
 				write(o, ' '); write(o, c0); write(o, ' '); hwrite(o, ROM_Q(7 downto 0));
 				write(o, ' '); write(o, c1); write(o, ' '); hwrite(o, WRAM_Q);
+				write(o, ' '); write(o, gsu_rom_acc); write(o, ' '); write(o, gsu_seq(1));
 				writeline(sf, o);
 			end if;
 		end process;
@@ -383,6 +435,9 @@ begin
 		variable rmiss, wmiss : wtab := (others => 0);   -- no request for the word
 		type hist is array (0 to 63) of natural;
 		variable rh, wh : hist := (others => 0);
+		variable gmin, gmiss : wtab := (others => 999);
+		variable gh0, gh1, gh2 : hist := (others => 0);
+		variable ng : natural := 0;
 		variable w, li : integer;
 		procedure put_tab(name : string; mn : wtab; ms : wtab) is
 			variable o : line;
@@ -406,6 +461,34 @@ begin
 		if rising_edge(mclk) then
 			cyc := cyc + 1;
 			len := len + 1;
+			if cyc mod 5000000 = 0 then
+				report "progress: MCLK " & integer'image(cyc) & ", GSU ROM latches " & integer'image(ng);
+			end if;
+			if rst_n = '1' and gsu_latch = '1' then
+				if ng = 0 then report "first GSU ROM latch at MCLK " & integer'image(cyc); end if;
+				ng := ng + 1;
+				if gmiss(gsu_cls) = 999 then gmiss(gsu_cls) := 0; end if;
+				if to_integer(unsigned(ROM_ADDR(22 downto 1))) * 2 = r_req_a then
+					w := ram_cyc + 1 - r_req_t;
+					if w < gmin(gsu_cls) then
+						gmin(gsu_cls) := w;
+						report "GSU ROM latch W=" & integer'image(w) & " (class " & integer'image(gsu_cls) &
+						       ") first at MCLK " & integer'image(cyc);
+					end if;
+					if w < 64 then
+						case gsu_cls is
+							when 0 => gh0(w) := gh0(w) + 1;
+							when 1 => gh1(w) := gh1(w) + 1;
+							when others => gh2(w) := gh2(w) + 1;
+						end case;
+					end if;
+				else
+					gmiss(gsu_cls) := gmiss(gsu_cls) + 1;
+				end if;
+				write(l, cyc); write(l, string'(" G")); write(l, gsu_cls); write(l, ' ');
+				hwrite(l, ROM_ADDR); write(l, ' '); hwrite(l, ROM_Q(7 downto 0));
+				writeline(tf, l);
+			end if;
 			if rst_n = '1' and SYSCLKF_CE = '1' then
 				case len is
 					when 6 => n6 := n6 + 1;
@@ -461,6 +544,13 @@ begin
 				put_hist("ROM ", rh);
 				put_tab("WRAM", wmin, wmiss);
 				put_hist("WRAM", wh);
+				if MAPPER = 1 then
+					report "GSU ROM latches: " & integer'image(ng);
+					put_tab("GSU (cache/fetch/load)", gmin, gmiss);
+					put_hist("GSU cache", gh0);
+					put_hist("GSU fetch", gh1);
+					put_hist("GSU load ", gh2);
+				end if;
 				done <= true;
 			end if;
 		end if;

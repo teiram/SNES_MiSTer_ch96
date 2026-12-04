@@ -22,6 +22,15 @@
 // 6 x clk_core = 128.86 MHz (PSRAM SCLK), clk_cap = clk_ram phase-stepped.
 // clk_core -> clk_ram: every core input is sampled only at `s`, the SAMPLE_N-th
 // clk_ram edge after a clk_core edge (multicycle SAMPLE_N in the .sdc).
+// SuperFX read-ahead (RA = 1, while seq0 is high, i.e. the GSU owns the ROM bus):
+// the GSU reads code (cache fills, fetches) one byte every 5 MCLK at consecutive
+// addresses, but shows each address only 16-24 clk_ram before it takes the byte.
+// Chip 1 then keeps the words that hold the next two bytes after the last demand
+// in a 16-word direct-mapped buffer (word reads while the chip is idle, 32 bytes:
+// a cache line plus the read-ahead, or a short loop run from ROM); a demand that
+// hits the buffer is answered on the next clk_ram, one for a word being prefetched
+// when it arrives. rd0 must only show real GSU accesses (SNES.sv: GSUMap ROM_SEQ[1]). Demand reads stay byte reads (early qbyte). With seq0 low (the CPU)
+// nothing changes.
 // clk_ram -> clk_core: rom_q / wram_q are clk_ram registers read by the core in
 // the same MCLK cycle (max_delay in the .sdc; the windows above leave >= 3
 // clk_ram between the update and the CPU's sampling edge).
@@ -38,7 +47,8 @@ module snes_psram #(
     parameter integer RST_CYCLES   = 4000,
     parameter integer MID_CYCLES   = 100,
     parameter integer LEAN         = 2,
-    parameter integer WF_AW        = 3            // write FIFOs: 8 entries per chip
+    parameter integer WF_AW        = 3,           // write FIFOs: 8 entries per chip
+    parameter integer RA           = 1            // chip 1 read-ahead while seq0
 ) (
     // ---- clocks / reset ----
     input               init,           // ~PLL locked
@@ -79,6 +89,7 @@ module snes_psram #(
     input               word0,          // 16-bit access at the even address
     output reg   [15:0] dout0,          // clk_ram register; a byte read shows on both halves
     output              busy0,          // clk_core: a ch0 write is still queued
+    input               seq0,           // level: the SuperFX owns the ROM: read ahead (RA)
 
     // ---- ch1: WRAM (clk_core) ----
     input        [16:0] addr1,
@@ -89,7 +100,9 @@ module snes_psram #(
     output              busy1,          // clk_core: a ch1 write is still queued
 
     // ---- debug / simulation ----
-    output reg          wf_ovf          // a write FIFO overflowed (sticky)
+    output reg          wf_ovf,         // a write FIFO overflowed (sticky)
+    output reg          rd0_busy = 1'b0 // clk_ram register (read in the same MCLK as dout0): the
+                                        // last ch0 demand is not answered yet; the SuperFX waits on it
 );
 
     assign PSRAM_SCLK  = clk;
@@ -260,6 +273,25 @@ module snes_psram #(
     reg [WF_AW:0] wq0  = '0, wd0 = '0;
     (* ramstyle = "logic" *) reg [40:0] wf0 [0:WD-1];   // {word, din[15:0], addr[23:0]}
     reg        rm0     = 1'b0;        // a queued write matches the pending read
+    // ---- chip 1 read-ahead (RA) ----
+    reg        sq      = 1'b0;        // seq0 at the last s
+    reg [17:0] rb_a [0:15];           // buffer: word address[21:4] (slot = word address[3:0])
+    reg [15:0] rb_d [0:15];
+    reg [15:0] rb_v    = 16'd0;
+    reg [22:0] la      = 23'd0;       // last demand byte address
+    reg        epf     = 1'b0;        // the read in flight is a prefetch of word ewa
+    reg [21:0] ewa;
+    reg        edrop   = 1'b0;        // the demand byte read in flight was superseded
+    reg        dpend   = 1'b0;        // a demand waits for the prefetch in flight
+    reg        dsel    = 1'b0;        //   its byte (address bit 0)
+    reg [21:0] dwa_p;                 //   its word
+    reg        pf_req  = 1'b0;        // registered prefetch decision
+    reg [21:0] pf_a;
+    reg        pchk    = 1'b0;        // a demand sampled at s: buffer lookup (s+1) ...
+    reg        pchk2   = 1'b0;        // ... and its answer or chip read (s+2)
+    reg        dh_r = 1'b0, dfa_r = 1'b0;
+    reg [15:0] dhw_r, dpd_r;
+    reg [21:0] n1_r = 22'd0, n2_r = 22'd0;
     // ---- chip 2 state ----
     reg [16:0] last1   = 17'h1FFFF;   reg last1_v = 1'b0;
     reg        rp1     = 1'b0;
@@ -299,16 +331,47 @@ module snes_psram #(
         end
     end
 
+    // read-ahead targets: the words holding la+1 and la+2 (registered, one clk late)
+    wire [21:0] n1 = la[22:1] + {21'd0, la[0]};      // word of la + 1
+    wire [21:0] n2 = n1 + 22'd1;
+    // (n1/n2 registered: la changes only at s, and no prefetch issues in the two
+    // clk_ram after s, while pf_req still follows the previous la)
+    wire hit_n1 = rb_v[n1_r[3:0]] && rb_a[n1_r[3:0]] == n1_r[21:4];
+    wire hit_n2 = rb_v[n2_r[3:0]] && rb_a[n2_r[3:0]] == n2_r[21:4];
+    wire fly_n1 = est[0] != E_IDLE && epf && ewa == n1_r;
+    wire fly_n2 = est[0] != E_IDLE && epf && ewa == n2_r;
+    always @(posedge clk) begin
+        n1_r   <= n1;
+        n2_r   <= n2;
+        pf_req <= (RA != 0) && sq && ((~hit_n1 && ~fly_n1) || (~hit_n2 && ~fly_n2));
+        pf_a   <= (~hit_n1 && ~fly_n1) ? n1_r : n2_r;
+    end
+    // demand lookup in the buffer / the prefetch in flight
+    // looked up from la (registered at s) in the clk_ram after s, acted on in the next
+    // (timing: the core's address decode is most of the multicycle in front of s)
+    wire [21:0] dwa   = la[22:1];
+    wire        d_hit = rb_v[dwa[3:0]] && rb_a[dwa[3:0]] == dwa[21:4];
+    wire [15:0] d_hw  = rb_d[dwa[3:0]];
+    wire        d_fly = est[0] != E_IDLE && epf && ewa == dwa;
+    wire        d_arr = est[0] == E_RUN && p_ready[0] && erd[0] && ~egot[0];   // ... and arrives now
+    always @(posedge clk) begin      // lookup stage (used in the clk_ram after pchk)
+        dh_r  <= d_hit;
+        dhw_r <= d_hw;
+        dfa_r <= d_fly && d_arr;
+        dpd_r <= p_dout[0];
+    end
+
     // issue decisions (combinational, registered into the controllers' edge detect)
     wire go_r0 = ~rrst && free0 && rp0 && ~(rm0 && ~wf0_empty);
     wire go_w0 = ~rrst && free0 && ~wf0_empty && ~go_r0;
+    wire go_p0 = ~rrst && free0 && ~rp0 && ~pchk && ~pchk2 && wf0_empty && pf_req && sq;
     wire go_r1 = ~rrst && free1 && rp1 && ~(rm1 && ~wf1_empty);
     wire go_w1 = ~rrst && free1 && ~wf1_empty && ~go_r1;
 
     always @* begin
-        iss_rd[0] = go_r0; iss_we[0] = go_w0;
-        iss_addr[0] = go_r0 ? ra0 : h0[22:0];
-        iss_wtbt[0] = go_r0 ? (rw0 ? 2'b11 : 2'b00) : (h0[40] ? 2'b11 : 2'b00);
+        iss_rd[0] = go_r0 | go_p0; iss_we[0] = go_w0;
+        iss_addr[0] = go_r0 ? ra0 : go_p0 ? {pf_a, 1'b0} : h0[22:0];
+        iss_wtbt[0] = go_r0 ? (rw0 ? 2'b11 : 2'b00) : go_p0 ? 2'b11 : (h0[40] ? 2'b11 : 2'b00);
         iss_din[0]  = h0[39:24];
         iss_rd[1] = go_r1; iss_we[1] = go_w1;
         iss_addr[1] = {6'd0, go_r1 ? ra1 : h1[16:0]};
@@ -324,11 +387,13 @@ module snes_psram #(
             wq0 <= '0; wd0 <= '0; wq1 <= '0; wd1 <= '0;
             wf_ovf <= 1'b0;
             est[0] <= E_IDLE; erd[0] <= 1'b0; ewd[0] <= 1'b0; egot[0] <= 1'b0;
+            sq <= 1'b0; rb_v <= 16'd0; epf <= 1'b0; edrop <= 1'b0; dpend <= 1'b0; pchk <= 1'b0; pchk2 <= 1'b0;
             est[1] <= E_IDLE; erd[1] <= 1'b0; ewd[1] <= 1'b0; egot[1] <= 1'b0;
         end else begin
             // ---------------- issue ----------------
-            if (go_r0) begin rp0 <= 1'b0; est[0] <= E_ISS; erd[0] <= 1'b1; ewd[0] <= rw0; egot[0] <= 1'b0; end
-            if (go_w0) begin wd0 <= wd0 + 1'd1; est[0] <= E_ISS; erd[0] <= 1'b0; end
+            if (go_r0) begin rp0 <= 1'b0; est[0] <= E_ISS; erd[0] <= 1'b1; ewd[0] <= rw0; egot[0] <= 1'b0; epf <= 1'b0; edrop <= 1'b0; end
+            if (go_p0) begin est[0] <= E_ISS; erd[0] <= 1'b1; ewd[0] <= 1'b1; egot[0] <= 1'b0; epf <= 1'b1; ewa <= pf_a; end
+            if (go_w0) begin wd0 <= wd0 + 1'd1; est[0] <= E_ISS; erd[0] <= 1'b0; epf <= 1'b0; end
             if (go_r1) begin rp1 <= 1'b0; est[1] <= E_ISS; erd[1] <= 1'b1; ewd[1] <= 1'b0; egot[1] <= 1'b0; end
             if (go_w1) begin wd1 <= wd1 + 1'd1; est[1] <= E_ISS; erd[1] <= 1'b0; end
             if (wf0_empty || (go_w0 && (wq0 - wd0) == 1)) rm0 <= 1'b0;
@@ -340,11 +405,18 @@ module snes_psram #(
                 E_ISS: if (~p_ready[0]) est[0] <= E_RUN;
                 E_RUN: begin
                     if (erd[0] && ~ewd[0] && ~egot[0] && p_qvalid[0]) begin
-                        dout0 <= {p_qbyte[0], p_qbyte[0]};
+                        if (~edrop) dout0 <= {p_qbyte[0], p_qbyte[0]};
                         egot[0] <= 1'b1;
                     end
                     if (p_ready[0]) begin
-                        if (erd[0] && ~egot[0]) dout0 <= p_dout[0];
+                        if (erd[0] && ~egot[0]) begin
+                            if (epf) begin
+                                rb_a[ewa[3:0]] <= ewa[21:4]; rb_d[ewa[3:0]] <= p_dout[0]; rb_v[ewa[3:0]] <= 1'b1;
+                                if (dpend && dwa_p == ewa) dout0 <= dsel ? {2{p_dout[0][15:8]}} : {2{p_dout[0][7:0]}};
+                                dpend <= 1'b0;
+                            end else if (~edrop)
+                                dout0 <= p_dout[0];
+                        end
                         est[0] <= E_IDLE;
                     end
                 end
@@ -371,6 +443,8 @@ module snes_psram #(
             if (s) begin
                 s_wr0_q <= wr0;
                 s_wr1_q <= wr1;
+                sq      <= seq0;
+                if (~seq0) rb_v <= 16'd0;         // the buffer only lives while the GSU reads
 
                 // chip 1: write
                 if (new_wr0) begin
@@ -380,13 +454,21 @@ module snes_psram #(
                         wq0 <= wq0 + 1'd1;
                     end
                     last0_v <= 1'b0;            // ROM content changed: next read goes to the chip
+                    rb_v <= 16'd0;
                     if (rp0 && ra0[22:1] == a0w[22:1]) rm0 <= 1'b1;
                 end
                 // chip 1: read at a new address
                 else if (rd0 && ~(last0_v && last0 == a0w && last0_w == word0)) begin
-                    rp0 <= 1'b1; ra0 <= a0w[22:0]; rw0 <= word0;
                     last0 <= a0w; last0_w <= word0; last0_v <= 1'b1;
-                    rm0 <= match0;
+                    la <= a0w[22:0];
+                    dpend <= 1'b0;
+                    if (RA != 0 && seq0 && sq && ~word0) begin
+                        // SuperFX: buffer lookup on the next clk_ram (pchk below)
+                        pchk <= 1'b1; rp0 <= 1'b0; edrop <= 1'b1;
+                    end else begin
+                        rp0 <= 1'b1; ra0 <= a0w[22:0]; rw0 <= word0;
+                        rm0 <= match0;
+                    end
                 end
 
                 // chip 2: write (posted); forward into the held / awaited byte
@@ -412,6 +494,30 @@ module snes_psram #(
                     fwd1 <= 1'b0;
                 end
             end
+
+            // ---------------- SuperFX demand: read-ahead lookup (2 clk_ram after s) --
+            if (pchk) begin
+                pchk <= 1'b0; pchk2 <= 1'b1;
+            end
+            if (pchk2) begin
+                pchk2 <= 1'b0;
+                if (dh_r) begin
+                    // answered from the read-ahead buffer
+                    dout0 <= la[0] ? {2{dhw_r[15:8]}} : {2{dhw_r[7:0]}};
+                end else if (dfa_r) begin
+                    // its prefetch arrived during the lookup
+                    dout0 <= la[0] ? {2{dpd_r[15:8]}} : {2{dpd_r[7:0]}};
+                end else if (d_fly && d_arr) begin
+                    // the prefetch of this word arrives at this edge
+                    dout0 <= la[0] ? {2{p_dout[0][15:8]}} : {2{p_dout[0][7:0]}};
+                end else if (d_fly) begin
+                    // answered when the prefetch in flight arrives
+                    dpend <= 1'b1; dsel <= la[0]; dwa_p <= dwa;
+                end else begin
+                    rp0 <= 1'b1; ra0 <= la; rw0 <= 1'b0;
+                    rm0 <= match0;
+                end
+            end
         end
     end
 
@@ -424,6 +530,14 @@ module snes_psram #(
         b1_c <= ~wf1_empty || (est[1] != E_IDLE && ~erd[1]);
     end
     assign busy0 = b0_c | ~cal_ready;
+    // updated once per MCLK, on the clk_ram edge after s (3 clk_ram before the next core
+    // edge with SAMPLE_N = 2: the .sdc max_delay of dout0), from the state before that edge:
+    // never low before dout0 holds the byte, so a late byte holds the GSU for whole MCLKs
+    reg s_d = 1'b0;
+    always @(posedge clk) begin
+        s_d <= s;
+        if (s_d) rd0_busy <= rp0 | dpend | pchk | pchk2 | (est[0] != E_IDLE && erd[0] && ~epf && ~edrop && ~egot[0]);
+    end
     assign busy1 = b1_c | ~cal_ready;
 
 endmodule
