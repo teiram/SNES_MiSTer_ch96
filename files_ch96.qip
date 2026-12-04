@@ -1,0 +1,41 @@
+# SNES Chameleon96 source list: files.qip with the SDRAM moved to the two QSPI PSRAMs
+# (template/sys/psram, rtl/ch96). files.qip itself is not included because it names
+# SNES.sdc (the DE10 constraints); SNES_ch96.sdc carries the stock lines that still apply.
+# Keep the core files below in step with files.qip (minus SNES.sdc and rtl/sdram.sv).
+set_global_assignment -name QIP_FILE rtl/65C816/65C816.qip
+set_global_assignment -name QIP_FILE rtl/SPC700/SPC700.qip
+set_global_assignment -name QIP_FILE rtl/chip/chip.qip
+set_global_assignment -name VHDL_FILE rtl/CEGen.vhd
+set_global_assignment -name VHDL_FILE rtl/SWRAM.vhd
+set_global_assignment -name VHDL_FILE rtl/SMP.vhd
+set_global_assignment -name VHDL_FILE rtl/PPU_PKG.vhd
+set_global_assignment -name VHDL_FILE rtl/PPU.vhd
+set_global_assignment -name VHDL_FILE rtl/CPU.vhd
+set_global_assignment -name VHDL_FILE rtl/DSP_PKG.vhd
+set_global_assignment -name VHDL_FILE rtl/DSP.vhd
+set_global_assignment -name VHDL_FILE rtl/SNES.vhd
+set_global_assignment -name VERILOG_FILE rtl/main.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/cheatcodes.sv
+set_global_assignment -name VHDL_FILE rtl/bram.vhd
+set_global_assignment -name VHDL_FILE rtl/mlab.vhd
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ddram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ioport.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/lightgun.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/miracle.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/hps_ext.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/savestates.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/savestates_regs.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/savestates_map.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/savestates_sa1.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/savestate_ui.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/sni.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/uart.sv
+set_global_assignment -name SYSTEMVERILOG_FILE SNES.sv
+set_global_assignment -name QIP_FILE template/sys/psram/psram.qip
+set_global_assignment -name VERILOG_FILE rtl/ch96/pll_ch96.v
+# as ip-generate writes it into the PLL qip: without it the fitter wants a mimic feedback clock
+set_instance_assignment -name PLL_COMPENSATION_MODE DIRECT -to "*pll_ch96_0002*|altera_pll:altera_pll_i*|*"
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ch96/snes_psram.sv
+# fixed placement of the PSRAM pad-facing registers (template/sys/psram/README.md)
+source template/sys/psram/psram_place.tcl
+psram_place "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram1" "sys_top:sys_top|emu:emu|snes_psram:psram|psram:psram2"

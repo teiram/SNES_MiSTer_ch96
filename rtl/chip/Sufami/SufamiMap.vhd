@@ -7,6 +7,11 @@ use IEEE.STD_LOGIC_UNSIGNED.ALL;
 use IEEE.STD_LOGIC_TEXTIO.all;
 
 entity SufamiMap is
+	generic(
+		-- Chameleon96 (PSRAM): latch ROM_ADDR and pulse ROM_RD one MCLK after
+		-- SYSCLKF_CE as well, as DSP_LHRomMap EARLY_ROM. '0' = stock.
+		EARLY_ROM : in std_logic := '0'
+	);
 	port(
 		MCLK			: in std_logic;
 		RST_N			: in std_logic;
@@ -72,6 +77,7 @@ architecture rtl of SufamiMap is
 
 	signal OPENBUS   		: std_logic_vector(7 downto 0);
 	signal ROM_RD	  		: std_logic;
+	signal SYSCLKF_CE_D	: std_logic;
 
 begin
 
@@ -94,11 +100,12 @@ begin
 	process(MCLK)
 	begin
 		if rising_edge(MCLK) then
-			if SYSCLKR_CE = '1' then
+			SYSCLKF_CE_D <= SYSCLKF_CE;
+			if SYSCLKR_CE = '1' or (EARLY_ROM = '1' and SYSCLKF_CE_D = '1') then
 				ROM_ADDR <= CART_ADDR and CART_MASK;
 			end if;
 			
-			if SYSCLKR_CE = '1' or SYSCLKF_CE = '1' then
+			if SYSCLKR_CE = '1' or (EARLY_ROM = '0' and SYSCLKF_CE = '1') or (EARLY_ROM = '1' and SYSCLKF_CE_D = '1') then
 				ROM_RD <= '1';
 			else
 				ROM_RD <= '0';

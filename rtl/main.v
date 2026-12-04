@@ -154,6 +154,9 @@ parameter USE_BSX = 1'b1;
 parameter USE_SUFAMI = 1'b1;
 parameter USE_MSU = 1'b1;
 parameter USE_SS = 1'b1;
+// Chameleon96 (PSRAM): start cartridge ROM reads 2 MCLK earlier in the maps
+// that support it (see DSP_LHRomMap EARLY_ROM). 0 = stock.
+parameter EARLY_ROM = 1'b0;
 
 wire [23:0] CA;
 wire        CPURD_N;
@@ -356,7 +359,7 @@ wire        DLH_BSRAM_WE_N;
 generate
 if (USE_DLH == 1'b1) begin
 
-DSP_LHRomMap #(.USE_DSPn(USE_DSPn)) DSP_LHRomMap
+DSP_LHRomMap #(.USE_DSPn(USE_DSPn), .EARLY_ROM(EARLY_ROM)) DSP_LHRomMap
 (
 	.mclk(MCLK),
 	.rst_n(RESET_N),
@@ -855,7 +858,7 @@ wire        SUFAMI_BSRAM_WE_N;
 
 generate
 if (USE_SUFAMI == 1'b1) begin
-SufamiMap SufamiMap
+SufamiMap #(.EARLY_ROM(EARLY_ROM)) SufamiMap
 (
 	.mclk(MCLK),
 	.rst_n(RESET_N),
