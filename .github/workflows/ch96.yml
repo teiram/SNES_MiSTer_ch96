@@ -1,0 +1,21 @@
+name: ch96
+
+on:
+  schedule:
+    - cron: '41 3 * * *'          # every night (UTC)
+  workflow_dispatch:              # Actions > ch96 > Run workflow
+  push:
+    branches: [master]
+    paths-ignore: ['releases/**', '**.md', 'docs/**']
+
+permissions:
+  contents: write
+
+jobs:
+  ch96:
+    uses: teiram/Template_MiSTer_ch96/.github/workflows/ch96-core.yml@master
+    with:
+      revision: SNES_ch96         # .qsf to compile
+      core: SNES                  # -> releases/SNES_YYYYMMDD_ch96.rbf
+      # upstream: https://github.com/MiSTer-devel/SNES_MiSTer.git   # optional nightly merge
+      # upstream_branch: master
